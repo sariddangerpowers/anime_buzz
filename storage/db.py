@@ -50,8 +50,35 @@ CREATE TABLE IF NOT EXISTS buzz_scores (
     combined REAL NOT NULL,
     rank INTEGER NOT NULL,
     signals JSON NOT NULL,
-    scored_at TIMESTAMP NOT NULL
+    scored_at TIMESTAMP NOT NULL,
+    FOREIGN KEY (anilist_id) REFERENCES shows(anilist_id),
+    FOREIGN KEY (scan_id) REFERENCES scans(id)
 );
+
+CREATE TABLE IF NOT EXISTS title_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    anilist_id INTEGER NOT NULL,
+    search_title TEXT NOT NULL,
+    found_via TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    UNIQUE(anilist_id, search_title)
+);
+
+-- Indexes for efficient queries
+CREATE INDEX IF NOT EXISTS idx_buzz_scores_show_time
+    ON buzz_scores(anilist_id, scored_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_buzz_scores_scan
+    ON buzz_scores(scan_id);
+
+CREATE INDEX IF NOT EXISTS idx_scans_type_time
+    ON scans(scan_type, scanned_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_discussions_show
+    ON discussions(anilist_id);
+
+CREATE INDEX IF NOT EXISTS idx_shows_status
+    ON shows(status);
 """
 
 
@@ -188,3 +215,33 @@ class Storage:
                 (anilist_id, limit),
             ).fetchall()
             return [BuzzScore.model_validate_json(row[0]) for row in rows]
+
+    def save_title_alias(
+        self, anilist_id: int, search_title: str, found_via: str
+    ) -> None:
+        """Save a working Reddit search title for a show.
+
+        When a particular search term successfully finds Reddit threads,
+        store it so future scans can skip the trial-and-error.
+        """
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO title_aliases (anilist_id, search_title, found_via, created_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(anilist_id, search_title) DO NOTHING""",
+                (
+                    anilist_id,
+                    search_title,
+                    found_via,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+
+    def get_title_alias(self, anilist_id: int) -> str | None:
+        """Get the last known working Reddit search title for a show."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT search_title FROM title_aliases WHERE anilist_id = ? ORDER BY created_at DESC LIMIT 1",
+                (anilist_id,),
+            ).fetchone()
+            return row[0] if row else None

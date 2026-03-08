@@ -173,68 +173,73 @@ class RedditScraper:
         self,
         title: str,
         alt_title: str | None = None,
+        known_alias: str | None = None,
         status: ShowStatus = ShowStatus.RELEASING,
         comment_limit: int = 10,
-    ) -> DiscussionSummary:
+    ) -> tuple[DiscussionSummary, str | None]:
         """Fetch Reddit discussion data for an anime.
 
-        Searches r/anime for relevant threads, fetches top comments
-        from the best thread. Search strategy adapts based on show status.
+        Returns (DiscussionSummary, working_title) where working_title
+        is the search term that actually found results (for caching).
 
-        Tries the primary title first, then alt_title (romaji/english) if
-        no results. Reddit threads often use romaji titles, not English.
+        Search priority:
+        1. known_alias (previously cached working title)
+        2. Primary title (English)
+        3. Alt title (romaji)
+        4. Broader search without "episode discussion"
         """
         title = _normalize_title(title)
         if alt_title:
             alt_title = _normalize_title(alt_title)
+        if known_alias:
+            known_alias = _normalize_title(known_alias)
 
         threads: list[RedditThread] = []
+        working_title: str | None = None
 
+        # Build search candidates in priority order
         if status == ShowStatus.RELEASING:
-            threads = await self.search_threads(
-                query=f'"{title}" episode discussion',
-                sort="new",
-                time_filter="week",
-                limit=5,
-            )
-            if not threads and alt_title:
-                threads = await self.search_threads(
-                    query=f'"{alt_title}" episode discussion',
-                    sort="new",
-                    time_filter="week",
-                    limit=5,
-                )
-            # Last resort: broader search without "episode discussion"
-            if not threads:
-                query = alt_title or title
-                threads = await self.search_threads(
-                    query=f'"{query}"',
-                    sort="hot",
-                    time_filter="week",
-                    limit=5,
-                )
+            candidates = []
+            if known_alias:
+                candidates.append((f'"{known_alias}" episode discussion', "new", "week"))
+            candidates.append((f'"{title}" episode discussion', "new", "week"))
+            if alt_title and alt_title != title:
+                candidates.append((f'"{alt_title}" episode discussion', "new", "week"))
+            # Broader fallbacks
+            if alt_title and alt_title != title:
+                candidates.append((f'"{alt_title}"', "hot", "week"))
+            candidates.append((f'"{title}"', "hot", "week"))
         else:
+            candidates = []
+            if known_alias:
+                candidates.append((f'"{known_alias}"', "hot", "month"))
+            candidates.append((f'"{title}"', "hot", "month"))
+            if alt_title and alt_title != title:
+                candidates.append((f'"{alt_title}"', "hot", "month"))
+
+        # Try each candidate until we find threads
+        for query, sort, time_filter in candidates:
             threads = await self.search_threads(
-                query=f'"{title}"',
-                sort="hot",
-                time_filter="month",
-                limit=10,
+                query=query,
+                sort=sort,
+                time_filter=time_filter,
+                limit=5 if status == ShowStatus.RELEASING else 10,
             )
-            if not threads and alt_title:
-                threads = await self.search_threads(
-                    query=f'"{alt_title}"',
-                    sort="hot",
-                    time_filter="month",
-                    limit=10,
-                )
+            if threads:
+                # Extract the title that worked (strip quotes and suffixes)
+                working_title = query.strip('"').replace(" episode discussion", "").strip('"')
+                break
 
         if not threads:
-            return DiscussionSummary(
-                show_title=title,
-                threads_found=0,
-                total_comments=0,
-                total_upvotes=0,
-                avg_upvote_ratio=0.0,
+            return (
+                DiscussionSummary(
+                    show_title=title,
+                    threads_found=0,
+                    total_comments=0,
+                    total_upvotes=0,
+                    avg_upvote_ratio=0.0,
+                ),
+                None,
             )
 
         episode_threads = [
@@ -256,13 +261,16 @@ class RedditScraper:
         total_upvotes = sum(t.upvotes for t in threads)
         avg_ratio = sum(t.upvote_ratio for t in threads) / len(threads)
 
-        return DiscussionSummary(
-            show_title=title,
-            threads_found=len(threads),
-            total_comments=total_comments,
-            total_upvotes=total_upvotes,
-            avg_upvote_ratio=round(avg_ratio, 4),
-            latest_episode_thread=latest_episode,
-            hottest_thread=hottest if hottest != latest_episode else None,
-            top_voices=top_comments,
+        return (
+            DiscussionSummary(
+                show_title=title,
+                threads_found=len(threads),
+                total_comments=total_comments,
+                total_upvotes=total_upvotes,
+                avg_upvote_ratio=round(avg_ratio, 4),
+                latest_episode_thread=latest_episode,
+                hottest_thread=hottest if hottest != latest_episode else None,
+                top_voices=top_comments,
+            ),
+            working_title,
         )

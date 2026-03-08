@@ -27,9 +27,10 @@ def scan(
     limit: int = typer.Option(0, help="Number of results (0 = default)"),
     output: Optional[Path] = typer.Option(None, help="Output JSON to file"),
     pretty: bool = typer.Option(False, help="Pretty-print table to terminal"),
+    quiet: bool = typer.Option(False, help="Suppress output, just scan and store (for cron)"),
 ):
     """Scan trending anime with buzz scores and Reddit discussion."""
-    asyncio.run(_scan(airing, upcoming, show, limit, output, pretty))
+    asyncio.run(_scan(airing, upcoming, show, limit, output, pretty, quiet))
 
 
 async def _scan(
@@ -39,6 +40,7 @@ async def _scan(
     limit: int,
     output_path: Path | None,
     pretty: bool,
+    quiet: bool = False,
 ):
     settings = Settings.load()
     anilist = AniListScraper(api_url=settings.anilist_api_url)
@@ -59,6 +61,7 @@ async def _scan(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
         console=console,
+        disable=quiet,
     ) as progress:
         if show_title:
             task = progress.add_task("Searching AniList...", total=None)
@@ -103,10 +106,12 @@ async def _scan(
             for i, s in enumerate(all_shows):
                 primary = s.title_english or s.title_romaji
                 alt = s.title_romaji if s.title_english else None
+                known_alias = storage.get_title_alias(s.anilist_id)
                 try:
-                    disc = await reddit.fetch_discussion(
+                    disc, working_title = await reddit.fetch_discussion(
                         title=primary,
                         alt_title=alt,
+                        known_alias=known_alias,
                         status=s.status,
                         comment_limit=settings.default_comment_limit,
                     )
@@ -114,10 +119,16 @@ async def _scan(
                         discussions[s.anilist_id] = disc
                         if "reddit" not in sources:
                             sources.append("reddit")
+                        # Cache the working title for future scans
+                        if working_title:
+                            storage.save_title_alias(
+                                s.anilist_id, working_title, "reddit_search"
+                            )
                 except Exception as e:
-                    console.print(
-                        f"[dim yellow]Reddit skip: {title} ({e})[/dim yellow]"
-                    )
+                    if not quiet:
+                        console.print(
+                            f"[dim yellow]Reddit skip: {primary} ({e})[/dim yellow]"
+                        )
                 progress.update(
                     task,
                     advance=1,
@@ -146,6 +157,9 @@ async def _scan(
     storage.save_scan(result, scan_type=scan_type)
 
     # Output
+    if quiet:
+        return
+
     if pretty or (not output_path and not show_title):
         if scored_airing:
             to_rich_table(scored_airing, title="Airing — Buzz Rankings", console=console)
