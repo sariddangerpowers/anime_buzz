@@ -82,6 +82,21 @@ class TestSettings:
         # Should get all defaults
         assert s.anilist_api_url == "https://graphql.anilist.co"
 
+    def test_subreddit_defaults(self):
+        s = Settings()
+        assert s.subreddit_min_subscribers == 500
+        assert s.subreddit_cache_hours == 168
+
+    def test_subreddit_from_yaml(self, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "subreddit_min_subscribers: 1000\nsubreddit_cache_hours: 72\n",
+            encoding="utf-8",
+        )
+        s = Settings.load(config_path=config)
+        assert s.subreddit_min_subscribers == 1000
+        assert s.subreddit_cache_hours == 72
+
     def test_db_path_is_path(self):
         s = Settings()
         assert isinstance(s.db_path, Path)

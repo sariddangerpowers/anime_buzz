@@ -5,6 +5,7 @@ from pathlib import Path
 
 from models.discussion import DiscussionSummary
 from models.show import Show
+from models.subreddit import SubredditMapping
 from models.trend import BuzzScore, ScanResult
 
 SCHEMA = """
@@ -79,6 +80,23 @@ CREATE INDEX IF NOT EXISTS idx_discussions_show
 
 CREATE INDEX IF NOT EXISTS idx_shows_status
     ON shows(status);
+
+CREATE TABLE IF NOT EXISTS subreddit_mappings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    anilist_id INTEGER NOT NULL,
+    subreddit_name TEXT NOT NULL,
+    subscribers INTEGER DEFAULT 0,
+    active_users INTEGER DEFAULT 0,
+    is_primary INTEGER DEFAULT 0,
+    discovered_via TEXT NOT NULL DEFAULT 'search',
+    confidence REAL DEFAULT 0.0,
+    verified_at TIMESTAMP NOT NULL,
+    last_refreshed TIMESTAMP NOT NULL,
+    UNIQUE(anilist_id, subreddit_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_subreddit_mappings_anilist
+    ON subreddit_mappings(anilist_id);
 """
 
 
@@ -272,3 +290,100 @@ class Storage:
                 (anilist_id,),
             ).fetchone()
             return row[0] if row else None
+
+    # --- Subreddit mappings ---
+
+    def save_subreddit_mapping(self, mapping: SubredditMapping) -> None:
+        """Save or update a subreddit mapping (upsert on anilist_id + subreddit_name)."""
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO subreddit_mappings
+                   (anilist_id, subreddit_name, subscribers, active_users,
+                    is_primary, discovered_via, confidence, verified_at, last_refreshed)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(anilist_id, subreddit_name) DO UPDATE SET
+                       subscribers = excluded.subscribers,
+                       active_users = excluded.active_users,
+                       is_primary = excluded.is_primary,
+                       discovered_via = excluded.discovered_via,
+                       confidence = excluded.confidence,
+                       verified_at = excluded.verified_at,
+                       last_refreshed = excluded.last_refreshed""",
+                (
+                    mapping.anilist_id,
+                    mapping.subreddit_name,
+                    mapping.subscribers,
+                    mapping.active_users,
+                    int(mapping.is_primary),
+                    mapping.discovered_via,
+                    mapping.confidence,
+                    mapping.verified_at.isoformat(),
+                    mapping.last_refreshed.isoformat(),
+                ),
+            )
+
+    def get_subreddit_mappings(self, anilist_id: int) -> list[SubredditMapping]:
+        """Get all subreddit mappings for a show, ordered by confidence descending."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT anilist_id, subreddit_name, subscribers, active_users,
+                          is_primary, discovered_via, confidence, verified_at, last_refreshed
+                   FROM subreddit_mappings
+                   WHERE anilist_id = ?
+                   ORDER BY confidence DESC""",
+                (anilist_id,),
+            ).fetchall()
+            return [
+                SubredditMapping(
+                    anilist_id=r[0],
+                    subreddit_name=r[1],
+                    subscribers=r[2],
+                    active_users=r[3],
+                    is_primary=bool(r[4]),
+                    discovered_via=r[5],
+                    confidence=r[6],
+                    verified_at=datetime.fromisoformat(r[7]),
+                    last_refreshed=datetime.fromisoformat(r[8]),
+                )
+                for r in rows
+            ]
+
+    def get_primary_subreddit(self, anilist_id: int) -> SubredditMapping | None:
+        """Get the primary subreddit for a show, or None."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT anilist_id, subreddit_name, subscribers, active_users,
+                          is_primary, discovered_via, confidence, verified_at, last_refreshed
+                   FROM subreddit_mappings
+                   WHERE anilist_id = ? AND is_primary = 1
+                   LIMIT 1""",
+                (anilist_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return SubredditMapping(
+                anilist_id=row[0],
+                subreddit_name=row[1],
+                subscribers=row[2],
+                active_users=row[3],
+                is_primary=bool(row[4]),
+                discovered_via=row[5],
+                confidence=row[6],
+                verified_at=datetime.fromisoformat(row[7]),
+                last_refreshed=datetime.fromisoformat(row[8]),
+            )
+
+    def needs_subreddit_refresh(self, anilist_id: int, max_age_hours: int = 168) -> bool:
+        """Check if subreddit mappings for a show need refreshing."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT MAX(last_refreshed) FROM subreddit_mappings WHERE anilist_id = ?",
+                (anilist_id,),
+            ).fetchone()
+            if row is None or row[0] is None:
+                return True
+            last = datetime.fromisoformat(row[0])
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            age = datetime.now(timezone.utc) - last
+            return age.total_seconds() > max_age_hours * 3600

@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # Scoring
     weights: ScoringWeights = ScoringWeights()
 
+    # Subreddit discovery
+    subreddit_min_subscribers: int = 500
+    subreddit_cache_hours: int = 168
+
     # Storage
     db_path: Path = Path("data/animescraper.db")
 

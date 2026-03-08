@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from models.discussion import Comment, DiscussionSummary, RedditThread
 from models.show import Show, ShowStatus
+from models.subreddit import SubredditMapping
 from models.trend import (
     AnomalyInfo,
     BuzzScore,
@@ -137,6 +138,22 @@ def make_scored_show(**overrides) -> ScoredShow:
     }
     defaults.update(overrides)
     return ScoredShow(**defaults)
+
+
+def make_subreddit_mapping(**overrides) -> SubredditMapping:
+    defaults = {
+        "anilist_id": 1,
+        "subreddit_name": "TestAnime",
+        "subscribers": 50000,
+        "active_users": 200,
+        "is_primary": True,
+        "discovered_via": "search",
+        "confidence": 0.85,
+        "verified_at": datetime(2026, 3, 8, tzinfo=timezone.utc),
+        "last_refreshed": datetime(2026, 3, 8, tzinfo=timezone.utc),
+    }
+    defaults.update(overrides)
+    return SubredditMapping(**defaults)
 
 
 def make_scan_result(**overrides) -> ScanResult:
