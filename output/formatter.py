@@ -1,7 +1,16 @@
 from rich.console import Console
 from rich.table import Table
 
-from models.trend import ScanResult, ScoredShow
+from models.trend import ScanResult, ScoredShow, TrendDirection
+
+
+_TREND_STYLES = {
+    TrendDirection.RISING: ("^ RISING", "green"),
+    TrendDirection.PEAKING: ("* PEAK", "bold green"),
+    TrendDirection.FALLING: ("v FALL", "red"),
+    TrendDirection.STABLE: ("- STABLE", "dim"),
+    TrendDirection.NEW: ("+ NEW", "cyan"),
+}
 
 
 def to_json(result: ScanResult) -> str:
@@ -21,9 +30,8 @@ def to_rich_table(
     table = Table(title=title, show_lines=True)
     table.add_column("#", style="bold", width=3)
     table.add_column("Title", style="cyan", min_width=20)
-    table.add_column("Status", width=10)
     table.add_column("Buzz", style="bold magenta", width=6)
-    table.add_column("Trend", width=7)
+    table.add_column("Trend", width=10)
     table.add_column("Pop.", width=9)
     table.add_column("Score", width=5)
     table.add_column("Reddit", width=9)
@@ -31,8 +39,20 @@ def to_rich_table(
 
     for s in scored_shows:
         title_str = s.show.title_english or s.show.title_romaji
-        status = "AIRING" if s.show.status.value == "RELEASING" else "UPCOMING"
         buzz_str = f"{s.buzz.combined:.2f}"
+
+        # Trend display
+        trend_str = ""
+        if s.trend:
+            label, style = _TREND_STYLES.get(
+                s.trend.direction, ("?", "dim")
+            )
+            trend_str = f"[{style}]{label}[/{style}]"
+            if s.trend.rank_delta and s.trend.direction != TrendDirection.NEW:
+                if s.trend.rank_delta > 0:
+                    trend_str += f" [green]+{s.trend.rank_delta}[/green]"
+                elif s.trend.rank_delta < 0:
+                    trend_str += f" [red]{s.trend.rank_delta}[/red]"
 
         comment_snippet = ""
         if s.discussion and s.discussion.top_voices:
@@ -49,9 +69,8 @@ def to_rich_table(
         table.add_row(
             str(s.buzz.rank),
             title_str,
-            status,
             buzz_str,
-            str(s.show.trending),
+            trend_str,
             f"{s.show.popularity:,}",
             str(s.show.average_score or "-"),
             reddit_str,

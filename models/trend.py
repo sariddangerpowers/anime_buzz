@@ -1,9 +1,30 @@
 from datetime import datetime
+from enum import Enum
 
 from pydantic import BaseModel
 
 from models.discussion import DiscussionSummary
 from models.show import Show
+
+
+class TrendDirection(str, Enum):
+    RISING = "RISING"
+    PEAKING = "PEAKING"
+    FALLING = "FALLING"
+    STABLE = "STABLE"
+    NEW = "NEW"
+
+
+class TrendInfo(BaseModel):
+    """Trend data computed by comparing consecutive scans."""
+
+    direction: TrendDirection
+    buzz_delta: float = 0.0
+    popularity_delta: int = 0
+    trending_delta: int = 0
+    discussion_delta: int = 0
+    previous_rank: int | None = None
+    rank_delta: int = 0  # positive = climbed, negative = dropped
 
 
 class BuzzScore(BaseModel):
@@ -22,11 +43,12 @@ class BuzzScore(BaseModel):
 
 
 class ScoredShow(BaseModel):
-    """Show + buzz score + community discussion."""
+    """Show + buzz score + community discussion + optional trend."""
 
     show: Show
     buzz: BuzzScore
     discussion: DiscussionSummary | None = None
+    trend: TrendInfo | None = None
 
 
 class ScanResult(BaseModel):

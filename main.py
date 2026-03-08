@@ -8,6 +8,7 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from analysis.scoring import score_shows
+from analysis.trends import compute_trends
 from config.settings import Settings
 from models.trend import ScanResult
 from output.formatter import to_json, to_rich_table
@@ -119,7 +120,6 @@ async def _scan(
                         discussions[s.anilist_id] = disc
                         if "reddit" not in sources:
                             sources.append("reddit")
-                        # Cache the working title for future scans
                         if working_title:
                             storage.save_title_alias(
                                 s.anilist_id, working_title, "reddit_search"
@@ -148,12 +148,15 @@ async def _scan(
         upcoming=scored_upcoming,
     )
 
-    # Store in SQLite
+    # Compute trends from previous scan
     scan_type = (
         "show_lookup"
         if show_title
         else ("upcoming" if upcoming_only and not airing_only else "trending")
     )
+    compute_trends(result, storage, scan_type=scan_type)
+
+    # Store in SQLite (after trend computation so trends are included)
     storage.save_scan(result, scan_type=scan_type)
 
     # Output
@@ -174,6 +177,49 @@ async def _scan(
         console.print(f"[green]Written to {output_path}[/green]")
     elif not pretty and show_title:
         print(to_json(result))
+
+
+@app.command()
+def summarize(
+    scan_type: str = typer.Option("trending", help="Scan type to summarize"),
+    dry_run: bool = typer.Option(False, help="Show the prompt without calling LLM"),
+    output: Optional[Path] = typer.Option(None, help="Write summary to file"),
+):
+    """Generate an LLM trend summary from the latest scan data."""
+    asyncio.run(_summarize(scan_type, dry_run, output))
+
+
+async def _summarize(scan_type: str, dry_run: bool, output_path: Path | None):
+    from analysis.summarizer import MockLLMClient, Summarizer
+
+    settings = Settings.load()
+    storage = Storage(db_path=settings.db_path)
+
+    latest = storage.get_latest_scan(scan_type)
+    if not latest:
+        console.print(f"[red]No scan data found for type '{scan_type}'. Run a scan first.[/red]")
+        return
+
+    summarizer = Summarizer(client=MockLLMClient())
+
+    if dry_run:
+        info = await summarizer.summarize_dry_run(latest)
+        console.print(f"[bold]Prompt stats:[/bold] {info['prompt_length']} chars, "
+                       f"{info['show_count']} shows, sources: {info['sources']}")
+        console.print()
+        console.print("[bold cyan]System prompt:[/bold cyan]")
+        console.print(info["system_prompt"])
+        console.print()
+        console.print("[bold cyan]User prompt:[/bold cyan]")
+        console.print(info["user_prompt"])
+    else:
+        result = await summarizer.summarize(latest)
+        if output_path:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(result, encoding="utf-8")
+            console.print(f"[green]Written to {output_path}[/green]")
+        else:
+            console.print(result)
 
 
 @app.command()
