@@ -1,8 +1,14 @@
+from __future__ import annotations
+
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from models.discussion import DiscussionSummary
 from models.show import Show, ShowStatus
 from models.trend import BuzzScore, ScoredShow
+
+if TYPE_CHECKING:
+    from config.settings import ScoringWeights
 
 AIRING_WEIGHTS = {
     "trending": 0.20,
@@ -32,6 +38,37 @@ FALLBACK_WEIGHTS = {
 }
 
 
+def _weights_from_config(
+    sw: ScoringWeights,
+) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
+    """Convert a ScoringWeights config object into the three weight dicts."""
+    airing = {
+        "trending": sw.airing_trending,
+        "popularity": sw.airing_popularity,
+        "score": sw.airing_score,
+        "favourites": sw.airing_favourites,
+        "discussion_volume": sw.airing_discussion_volume,
+        "discussion_engagement": sw.airing_discussion_engagement,
+    }
+    upcoming = {
+        "trending": sw.upcoming_trending,
+        "popularity": sw.upcoming_popularity,
+        "score": sw.upcoming_score,
+        "favourites": sw.upcoming_favourites,
+        "discussion_volume": sw.upcoming_discussion_volume,
+        "discussion_engagement": sw.upcoming_discussion_engagement,
+    }
+    fallback = {
+        "trending": sw.fallback_trending,
+        "popularity": sw.fallback_popularity,
+        "score": sw.fallback_score,
+        "favourites": sw.fallback_favourites,
+        "discussion_volume": 0.0,
+        "discussion_engagement": 0.0,
+    }
+    return airing, upcoming, fallback
+
+
 def _min_max_normalize(values: list[float]) -> list[float]:
     if not values:
         return []
@@ -46,17 +83,27 @@ def score_shows(
     shows: list[Show],
     discussions: dict[int, DiscussionSummary] | None = None,
     custom_weights: dict[str, float] | None = None,
+    scoring_weights: ScoringWeights | None = None,
 ) -> list[ScoredShow]:
     """Compute buzz scores for a list of shows.
 
     Works standalone — pass in any list of Show objects and optional
     discussion data. Returns ScoredShow list sorted by combined score.
+
+    If ``scoring_weights`` is provided (a ScoringWeights config object),
+    it overrides the hardcoded weight constants. ``custom_weights`` still
+    takes precedence over everything when set.
     """
     if not shows:
         return []
 
     discussions = discussions or {}
     now = datetime.now(timezone.utc)
+
+    if scoring_weights is not None:
+        airing_w, upcoming_w, fallback_w = _weights_from_config(scoring_weights)
+    else:
+        airing_w, upcoming_w, fallback_w = AIRING_WEIGHTS, UPCOMING_WEIGHTS, FALLBACK_WEIGHTS
 
     # Extract raw signal values
     trending_vals = [float(s.trending) for s in shows]
@@ -94,11 +141,11 @@ def score_shows(
         if custom_weights:
             weights = custom_weights
         elif not has_discussion:
-            weights = FALLBACK_WEIGHTS
+            weights = fallback_w
         elif show.status == ShowStatus.NOT_YET_RELEASED:
-            weights = UPCOMING_WEIGHTS
+            weights = upcoming_w
         else:
-            weights = AIRING_WEIGHTS
+            weights = airing_w
 
         combined = (
             trending_norm[i] * weights["trending"]

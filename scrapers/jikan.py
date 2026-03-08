@@ -7,14 +7,14 @@ Primary use: enrich existing shows (matched via MAL ID) with MAL-specific
 data like plan_to_watch counts and watching/dropped ratios.
 """
 
-import asyncio
-import time
+import logging
 from datetime import datetime, timezone
-
-import httpx
 
 from models.show import Show, ShowStatus
 from scrapers.base import BaseScraper
+from scrapers.http_client import RateLimitedClient
+
+logger = logging.getLogger(__name__)
 
 STATUS_MAP = {
     "Currently Airing": ShowStatus.RELEASING,
@@ -31,31 +31,12 @@ class JikanScraper(BaseScraper):
         base_url: str = "https://api.jikan.moe/v4",
         rate_limit: int = 2,  # conservative: 2 req/sec
     ):
-        self.base_url = base_url
-        self.min_interval = 1.0 / rate_limit
-        self._last_request = 0.0
-
-    async def _rate_limit_wait(self):
-        now = time.monotonic()
-        wait = self.min_interval - (now - self._last_request)
-        if wait > 0:
-            await asyncio.sleep(wait)
-        self._last_request = time.monotonic()
-
-    async def _get(self, endpoint: str, params: dict | None = None) -> dict:
-        await self._rate_limit_wait()
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{self.base_url}{endpoint}",
-                params=params,
-                timeout=30.0,
-            )
-            if response.status_code == 429:
-                retry_after = int(response.headers.get("Retry-After", "4"))
-                await asyncio.sleep(retry_after)
-                return await self._get(endpoint, params)
-            response.raise_for_status()
-            return response.json()
+        self.client = RateLimitedClient(
+            rate_limit=rate_limit,
+            rate_unit=1.0,
+            default_retry_after=4,
+            base_url=base_url,
+        )
 
     def _parse_anime(self, data: dict) -> Show:
         now = datetime.now(timezone.utc)
@@ -103,7 +84,7 @@ class JikanScraper(BaseScraper):
 
     async def fetch_trending(self, limit: int = 20) -> list[Show]:
         """Fetch top airing anime from MAL (sorted by score)."""
-        result = await self._get(
+        result = await self.client.get(
             "/top/anime",
             params={"filter": "airing", "limit": min(limit, 25)},
         )
@@ -112,7 +93,7 @@ class JikanScraper(BaseScraper):
 
     async def fetch_upcoming(self, limit: int = 10) -> list[Show]:
         """Fetch top upcoming anime from MAL."""
-        result = await self._get(
+        result = await self.client.get(
             "/top/anime",
             params={"filter": "upcoming", "limit": min(limit, 25)},
         )
@@ -121,7 +102,7 @@ class JikanScraper(BaseScraper):
 
     async def fetch_show(self, title: str) -> Show | None:
         """Search for a specific anime by title on MAL."""
-        result = await self._get("/anime", params={"q": title, "limit": 1})
+        result = await self.client.get("/anime", params={"q": title, "limit": 1})
         data_list = result.get("data", [])
         if data_list:
             return self._parse_anime(data_list[0])
@@ -130,11 +111,12 @@ class JikanScraper(BaseScraper):
     async def fetch_by_mal_id(self, mal_id: int) -> Show | None:
         """Fetch a specific anime by its MAL ID."""
         try:
-            result = await self._get(f"/anime/{mal_id}")
+            result = await self.client.get(f"/anime/{mal_id}")
             data = result.get("data")
             if data:
                 return self._parse_anime(data)
         except Exception:
+            logger.debug("fetch_by_mal_id failed for %d", mal_id, exc_info=True)
             return None
         return None
 
@@ -145,7 +127,7 @@ class JikanScraper(BaseScraper):
         plan_to_watch, total. Returns None on failure.
         """
         try:
-            result = await self._get(f"/anime/{mal_id}/statistics")
+            result = await self.client.get(f"/anime/{mal_id}/statistics")
             data = result.get("data")
             if data:
                 return {
@@ -157,6 +139,7 @@ class JikanScraper(BaseScraper):
                     "total": data.get("total", 0),
                 }
         except Exception:
+            logger.debug("fetch_statistics failed for %d", mal_id, exc_info=True)
             return None
         return None
 

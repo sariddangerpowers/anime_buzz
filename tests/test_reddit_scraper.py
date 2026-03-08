@@ -3,7 +3,7 @@
 Only tests pure logic functions. No network calls.
 """
 
-from scrapers.reddit import _classify_thread, _normalize_title
+from scrapers.reddit_common import classify_thread as _classify_thread, normalize_title as _normalize_title
 
 
 class TestClassifyThread:

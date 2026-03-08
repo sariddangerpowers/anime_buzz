@@ -12,10 +12,21 @@ Falls back gracefully if PRAW is not installed.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import datetime, timezone
 
 from models.discussion import Comment, DiscussionSummary, RedditThread
 from models.show import ShowStatus
+from scrapers.reddit_common import (
+    aggregate_discussion,
+    build_candidates,
+    classify_thread,
+    extract_working_title,
+    normalize_title,
+)
+
+logger = logging.getLogger(__name__)
 
 try:
     import praw
@@ -23,36 +34,6 @@ try:
     PRAW_AVAILABLE = True
 except ImportError:
     PRAW_AVAILABLE = False
-
-
-def _classify_thread(title: str) -> str:
-    lower = title.lower()
-    if "episode" in lower and (
-        "discussion" in lower or any(c.isdigit() for c in lower)
-    ):
-        return "episode_discussion"
-    if any(kw in lower for kw in ("pv", "trailer", "teaser")):
-        return "trailer"
-    if any(kw in lower for kw in ("visual", "poster", "announce", "announced")):
-        return "news"
-    return "other"
-
-
-_UNICODE_REPLACEMENTS = {
-    "\u2019": "'",
-    "\u2018": "'",
-    "\u201c": '"',
-    "\u201d": '"',
-    "\u2014": "-",
-    "\u2013": "-",
-    "\u00d7": "x",
-}
-
-
-def _normalize_title(title: str) -> str:
-    for char, replacement in _UNICODE_REPLACEMENTS.items():
-        title = title.replace(char, replacement)
-    return title
 
 
 class PRAWRedditScraper:
@@ -86,7 +67,7 @@ class PRAWRedditScraper:
     def is_available() -> bool:
         return PRAW_AVAILABLE
 
-    def search_threads(
+    def _search_threads_sync(
         self,
         query: str,
         sort: str = "new",
@@ -110,14 +91,25 @@ class PRAWRedditScraper:
                         created_at=datetime.fromtimestamp(
                             submission.created_utc, tz=timezone.utc
                         ),
-                        thread_type=_classify_thread(submission.title),
+                        thread_type=classify_thread(submission.title),
                     )
                 )
         except Exception:
-            pass
+            logger.debug("search_threads failed for %r", query, exc_info=True)
         return threads
 
-    def fetch_thread_comments(
+    async def search_threads(
+        self,
+        query: str,
+        sort: str = "new",
+        time_filter: str = "week",
+        limit: int = 5,
+    ) -> list[RedditThread]:
+        return await asyncio.to_thread(
+            self._search_threads_sync, query, sort, time_filter, limit
+        )
+
+    def _fetch_thread_comments_sync(
         self,
         thread_id: str,
         limit: int = 10,
@@ -148,10 +140,19 @@ class PRAWRedditScraper:
                     )
                 )
         except Exception:
-            pass
+            logger.debug("fetch_thread_comments failed for %s", thread_id, exc_info=True)
 
         comments.sort(key=lambda x: x.score, reverse=True)
         return comments[:limit]
+
+    async def fetch_thread_comments(
+        self,
+        thread_id: str,
+        limit: int = 10,
+    ) -> list[Comment]:
+        return await asyncio.to_thread(
+            self._fetch_thread_comments_sync, thread_id, limit
+        )
 
     async def fetch_discussion(
         self,
@@ -161,61 +162,28 @@ class PRAWRedditScraper:
         status: ShowStatus = ShowStatus.RELEASING,
         comment_limit: int = 10,
     ) -> tuple[DiscussionSummary, str | None]:
-        """Same interface as RedditScraper.fetch_discussion.
-
-        Note: PRAW is synchronous, but we wrap it in the same async
-        signature for compatibility. The actual calls are blocking.
-        """
-        title = _normalize_title(title)
-        if alt_title:
-            alt_title = _normalize_title(alt_title)
-        if known_alias:
-            known_alias = _normalize_title(known_alias)
+        """Same interface as RedditScraper.fetch_discussion."""
+        normalized = normalize_title(title)
+        candidates = build_candidates(title, alt_title, known_alias, status)
 
         threads: list[RedditThread] = []
         working_title: str | None = None
 
-        if status == ShowStatus.RELEASING:
-            candidates = []
-            if known_alias:
-                candidates.append(
-                    (f'"{known_alias}" episode discussion', "new", "week")
-                )
-            candidates.append((f'"{title}" episode discussion', "new", "week"))
-            if alt_title and alt_title != title:
-                candidates.append(
-                    (f'"{alt_title}" episode discussion', "new", "week")
-                )
-            if alt_title and alt_title != title:
-                candidates.append((f'"{alt_title}"', "hot", "week"))
-            candidates.append((f'"{title}"', "hot", "week"))
-        else:
-            candidates = []
-            if known_alias:
-                candidates.append((f'"{known_alias}"', "hot", "month"))
-            candidates.append((f'"{title}"', "hot", "month"))
-            if alt_title and alt_title != title:
-                candidates.append((f'"{alt_title}"', "hot", "month"))
-
         for query, sort, time_filter in candidates:
-            threads = self.search_threads(
+            threads = await self.search_threads(
                 query=query,
                 sort=sort,
                 time_filter=time_filter,
                 limit=5 if status == ShowStatus.RELEASING else 10,
             )
             if threads:
-                working_title = (
-                    query.strip('"')
-                    .replace(" episode discussion", "")
-                    .strip('"')
-                )
+                working_title = extract_working_title(query)
                 break
 
         if not threads:
             return (
                 DiscussionSummary(
-                    show_title=title,
+                    show_title=normalized,
                     threads_found=0,
                     total_comments=0,
                     total_upvotes=0,
@@ -224,32 +192,14 @@ class PRAWRedditScraper:
                 None,
             )
 
-        episode_threads = [
-            t for t in threads if t.thread_type == "episode_discussion"
-        ]
+        episode_threads = [t for t in threads if t.thread_type == "episode_discussion"]
         latest_episode = episode_threads[0] if episode_threads else None
         hottest = max(threads, key=lambda t: t.comment_count)
-
         target = latest_episode or hottest
-        top_comments = self.fetch_thread_comments(
+        top_comments = await self.fetch_thread_comments(
             target.thread_id, limit=comment_limit
         )
         target.top_comments = top_comments
 
-        total_comments = sum(t.comment_count for t in threads)
-        total_upvotes = sum(t.upvotes for t in threads)
-        avg_ratio = sum(t.upvote_ratio for t in threads) / len(threads)
-
-        return (
-            DiscussionSummary(
-                show_title=title,
-                threads_found=len(threads),
-                total_comments=total_comments,
-                total_upvotes=total_upvotes,
-                avg_upvote_ratio=round(avg_ratio, 4),
-                latest_episode_thread=latest_episode,
-                hottest_thread=hottest if hottest != latest_episode else None,
-                top_voices=top_comments,
-            ),
-            working_title,
-        )
+        summary, _ = aggregate_discussion(normalized, threads, top_comments)
+        return summary, working_title

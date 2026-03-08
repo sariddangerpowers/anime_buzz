@@ -5,8 +5,10 @@ from analysis.scoring import (
     FALLBACK_WEIGHTS,
     UPCOMING_WEIGHTS,
     _min_max_normalize,
+    _weights_from_config,
     score_shows,
 )
+from config.settings import ScoringWeights
 from models.show import ShowStatus
 
 from tests.factories import make_discussion, make_show
@@ -196,3 +198,56 @@ class TestScoreShows:
         result = score_shows(shows)
         ranks = [s.buzz.rank for s in result]
         assert ranks == [1, 2, 3, 4, 5]
+
+
+# ── ScoringWeights config integration ──
+
+
+class TestScoringWeightsConfig:
+    def test_weights_from_config_defaults_match_constants(self):
+        """Default ScoringWeights should produce identical dicts to the constants."""
+        sw = ScoringWeights()
+        airing, upcoming, fallback = _weights_from_config(sw)
+        assert airing == AIRING_WEIGHTS
+        assert upcoming == UPCOMING_WEIGHTS
+        assert fallback == FALLBACK_WEIGHTS
+
+    def test_scoring_weights_param_changes_result(self):
+        """Passing a ScoringWeights with trending=1.0 should favor trending."""
+        sw = ScoringWeights(
+            airing_trending=1.0,
+            airing_popularity=0.0,
+            airing_score=0.0,
+            airing_favourites=0.0,
+            airing_discussion_volume=0.0,
+            airing_discussion_engagement=0.0,
+        )
+        shows = [
+            make_show(anilist_id=1, trending=10, popularity=100000),
+            make_show(anilist_id=2, trending=10000, popularity=100),
+        ]
+        discussions = {
+            1: make_discussion(threads_found=1, total_comments=5000),
+            2: make_discussion(threads_found=1, total_comments=100),
+        }
+        result = score_shows(shows, discussions=discussions, scoring_weights=sw)
+        # Higher trending should win despite lower discussion
+        assert result[0].show.anilist_id == 2
+
+    def test_custom_weights_still_override_scoring_weights(self):
+        """custom_weights param takes precedence over scoring_weights."""
+        sw = ScoringWeights(airing_trending=1.0)
+        custom = {
+            "trending": 0.0,
+            "popularity": 1.0,
+            "score": 0.0,
+            "favourites": 0.0,
+            "discussion_volume": 0.0,
+            "discussion_engagement": 0.0,
+        }
+        shows = [
+            make_show(anilist_id=1, trending=10000, popularity=100),
+            make_show(anilist_id=2, trending=10, popularity=100000),
+        ]
+        result = score_shows(shows, custom_weights=custom, scoring_weights=sw)
+        assert result[0].show.anilist_id == 2  # highest popularity wins
