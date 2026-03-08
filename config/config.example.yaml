@@ -1,0 +1,31 @@
+# Anime Trend Tracker — Configuration
+# Copy to config.yaml and customize as needed.
+# All values shown are defaults — the tool works without a config file.
+
+# Reddit public JSON API settings
+# reddit_user_agent: "animescraper/0.1 (educational anime trend tracking project)"
+# reddit_rate_limit: 10  # requests per minute (unauthenticated)
+
+# Scanning defaults
+# default_airing_limit: 15
+# default_upcoming_limit: 10
+# default_comment_limit: 10
+
+# Scoring weights (must sum to ~1.0 within each profile)
+# weights:
+#   airing_trending: 0.20
+#   airing_popularity: 0.10
+#   airing_score: 0.10
+#   airing_favourites: 0.05
+#   airing_discussion_volume: 0.30
+#   airing_discussion_engagement: 0.25
+#
+#   upcoming_trending: 0.25
+#   upcoming_popularity: 0.25
+#   upcoming_score: 0.00
+#   upcoming_favourites: 0.10
+#   upcoming_discussion_volume: 0.25
+#   upcoming_discussion_engagement: 0.15
+
+# Storage
+# db_path: "data/animescraper.db"
