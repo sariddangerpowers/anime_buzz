@@ -7,9 +7,26 @@ import httpx
 from models.discussion import Comment, DiscussionSummary, RedditThread
 from models.show import ShowStatus
 
-_EPISODE_KEYWORDS = {"episode", "discussion"}
 _TRAILER_KEYWORDS = {"pv", "trailer", "teaser"}
 _NEWS_KEYWORDS = {"visual", "poster", "announce", "announced", "key visual"}
+
+# Unicode chars commonly found in anime titles that break Reddit search
+_UNICODE_REPLACEMENTS = {
+    "\u2019": "'",   # RIGHT SINGLE QUOTATION MARK
+    "\u2018": "'",   # LEFT SINGLE QUOTATION MARK
+    "\u201c": '"',   # LEFT DOUBLE QUOTATION MARK
+    "\u201d": '"',   # RIGHT DOUBLE QUOTATION MARK
+    "\u2014": "-",   # EM DASH
+    "\u2013": "-",   # EN DASH
+    "\u00d7": "x",   # MULTIPLICATION SIGN (used in crossover titles)
+}
+
+
+def _normalize_title(title: str) -> str:
+    """Replace Unicode characters that break Reddit search."""
+    for char, replacement in _UNICODE_REPLACEMENTS.items():
+        title = title.replace(char, replacement)
+    return title
 
 
 def _classify_thread(title: str) -> str:
@@ -155,6 +172,7 @@ class RedditScraper:
     async def fetch_discussion(
         self,
         title: str,
+        alt_title: str | None = None,
         status: ShowStatus = ShowStatus.RELEASING,
         comment_limit: int = 10,
     ) -> DiscussionSummary:
@@ -162,7 +180,16 @@ class RedditScraper:
 
         Searches r/anime for relevant threads, fetches top comments
         from the best thread. Search strategy adapts based on show status.
+
+        Tries the primary title first, then alt_title (romaji/english) if
+        no results. Reddit threads often use romaji titles, not English.
         """
+        title = _normalize_title(title)
+        if alt_title:
+            alt_title = _normalize_title(alt_title)
+
+        threads: list[RedditThread] = []
+
         if status == ShowStatus.RELEASING:
             threads = await self.search_threads(
                 query=f'"{title}" episode discussion',
@@ -170,6 +197,22 @@ class RedditScraper:
                 time_filter="week",
                 limit=5,
             )
+            if not threads and alt_title:
+                threads = await self.search_threads(
+                    query=f'"{alt_title}" episode discussion',
+                    sort="new",
+                    time_filter="week",
+                    limit=5,
+                )
+            # Last resort: broader search without "episode discussion"
+            if not threads:
+                query = alt_title or title
+                threads = await self.search_threads(
+                    query=f'"{query}"',
+                    sort="hot",
+                    time_filter="week",
+                    limit=5,
+                )
         else:
             threads = await self.search_threads(
                 query=f'"{title}"',
@@ -177,6 +220,13 @@ class RedditScraper:
                 time_filter="month",
                 limit=10,
             )
+            if not threads and alt_title:
+                threads = await self.search_threads(
+                    query=f'"{alt_title}"',
+                    sort="hot",
+                    time_filter="month",
+                    limit=10,
+                )
 
         if not threads:
             return DiscussionSummary(

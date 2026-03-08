@@ -21,7 +21,7 @@ MEDIA_FIELDS = """
     trending
     favourites
     genres
-    tags(sort: RANK) { name rank }
+    tags { name rank }
     studios(isMain: true) { nodes { name } }
     coverImage { large }
     source

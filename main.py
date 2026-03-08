@@ -101,10 +101,12 @@ async def _scan(
                 total=len(all_shows),
             )
             for i, s in enumerate(all_shows):
-                title = s.title_english or s.title_romaji
+                primary = s.title_english or s.title_romaji
+                alt = s.title_romaji if s.title_english else None
                 try:
                     disc = await reddit.fetch_discussion(
-                        title=title,
+                        title=primary,
+                        alt_title=alt,
                         status=s.status,
                         comment_limit=settings.default_comment_limit,
                     )
