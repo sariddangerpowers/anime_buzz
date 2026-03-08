@@ -150,6 +150,23 @@ class Summarizer:
                 trend_parts.append(f"Popularity: {direction}{t.popularity_delta:,}")
             lines.append(f"- {', '.join(trend_parts)}")
 
+            # Multi-window summary
+            if t.windows:
+                window_parts = []
+                for w in t.windows:
+                    name = {"short": "3h", "medium": "12h", "long": "48h"}.get(
+                        w.window, w.window
+                    )
+                    window_parts.append(
+                        f"{name}: {w.direction.value} "
+                        f"(buzz {w.buzz_change:+.3f}, rank {w.rank_change:+d})"
+                    )
+                lines.append(f"- Windows: {' | '.join(window_parts)}")
+
+            # Anomaly callout
+            if t.anomaly and t.anomaly.is_anomalous:
+                lines.append(f"- **ANOMALY [{t.anomaly.anomaly_type}]**: {t.anomaly.detail}")
+
         # Reddit discussion data
         if d and d.threads_found > 0:
             lines.append(

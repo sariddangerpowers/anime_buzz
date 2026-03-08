@@ -227,6 +227,22 @@ class Storage:
             ).fetchall()
             return [BuzzScore.model_validate_json(row[0]) for row in rows]
 
+    def get_show_score_series(
+        self, anilist_id: int, limit: int = 100
+    ) -> list[tuple[float, int, str]]:
+        """Get lightweight (combined, rank, scored_at) tuples, newest first.
+
+        Much cheaper than get_show_history — no JSON parsing, just the
+        numbers needed for window analysis and anomaly detection.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT combined, rank, scored_at FROM buzz_scores "
+                "WHERE anilist_id = ? ORDER BY scored_at DESC LIMIT ?",
+                (anilist_id, limit),
+            ).fetchall()
+            return [(r[0], r[1], r[2]) for r in rows]
+
     def save_title_alias(
         self, anilist_id: int, search_title: str, found_via: str
     ) -> None:

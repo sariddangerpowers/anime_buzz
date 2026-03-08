@@ -15,6 +15,28 @@ class TrendDirection(str, Enum):
     NEW = "NEW"
 
 
+class TrendWindow(BaseModel):
+    """Trend data for a specific time window."""
+
+    window: str  # "short", "medium", "long"
+    scans_in_window: int = 0  # how many data points in this window
+    direction: TrendDirection = TrendDirection.STABLE
+    momentum: float = 0.0  # avg buzz delta per scan in this window
+    buzz_change: float = 0.0  # total buzz change over window
+    rank_change: int = 0  # total rank change (positive = climbed)
+    streak: int = 0
+
+
+class AnomalyInfo(BaseModel):
+    """Flags for statistically unusual movements."""
+
+    is_anomalous: bool = False
+    z_score: float = 0.0  # how many stddevs from this show's own mean delta
+    anomaly_type: str | None = None  # SURGE, SPIKE, CRASH, RECORD_HIGH, etc.
+    detail: str | None = None  # human-readable explanation
+    personal_best: bool = False  # new all-time best rank or buzz
+
+
 class TrendInfo(BaseModel):
     """Trend data computed from multi-scan history."""
 
@@ -31,6 +53,12 @@ class TrendInfo(BaseModel):
     momentum: float = 0.0  # avg buzz delta over history window
     peak_rank: int | None = None  # best rank achieved in history window
     label: str | None = None  # narrative tag: HOT STREAK, BREAKOUT, FADING, etc.
+
+    # Multi-window analysis
+    windows: list[TrendWindow] = []  # short/medium/long time windows
+
+    # Anomaly detection
+    anomaly: AnomalyInfo | None = None
 
 
 class BuzzScore(BaseModel):
