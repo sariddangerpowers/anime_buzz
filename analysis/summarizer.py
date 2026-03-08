@@ -154,7 +154,7 @@ class Summarizer:
             if t.windows:
                 window_parts = []
                 for w in t.windows:
-                    name = {"short": "3h", "medium": "12h", "long": "48h"}.get(
+                    name = {"short": "3h", "medium": "12h", "long": "48h", "week": "7d"}.get(
                         w.window, w.window
                     )
                     window_parts.append(

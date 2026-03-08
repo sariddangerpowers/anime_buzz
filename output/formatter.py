@@ -78,7 +78,7 @@ def to_rich_table(
     table.add_column("Buzz", style="bold magenta", width=6)
     table.add_column("Trend", width=12)
     if has_windows:
-        table.add_column("S/M/L", width=14)
+        table.add_column("S/M/L/W", width=18)
     table.add_column("Pop.", width=9)
     table.add_column("Score", width=5)
     table.add_column("Reddit", width=9)

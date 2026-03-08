@@ -1,13 +1,14 @@
 """Multi-scan trend detection with window analysis and anomaly detection.
 
-Analyzes shows across multiple time windows (short/medium/long) and flags
-statistically unusual movements. A single-scan delta is noise — this module
-finds the signal.
+Analyzes shows across time-based windows and flags statistically unusual
+movements. A single-scan delta is noise — this module finds the signal.
 
-Window definitions (at 30-min scan intervals):
-  SHORT:  6 scans  (~3 hours)  — immediate momentum
-  MEDIUM: 24 scans (~12 hours) — intra-day trajectory
-  LONG:   96 scans (~48 hours) — multi-day arc
+Windows are defined by actual time elapsed, not scan count, so they
+adapt automatically regardless of scan frequency:
+  SHORT:  3 hours   — immediate momentum
+  MEDIUM: 12 hours  — intra-day trajectory
+  LONG:   48 hours  — multi-day arc
+  WEEK:   7 days    — weekly trend (subsampled to ~24 points)
 
 Anomaly detection uses z-scores against each show's own historical baseline.
 A +0.15 buzz jump is normal for a volatile show but unprecedented for a
@@ -15,6 +16,7 @@ stable one.
 """
 
 import math
+from datetime import datetime, timedelta, timezone
 
 from models.trend import (
     AnomalyInfo,
@@ -33,10 +35,19 @@ FALLING_THRESHOLD = -0.03
 PEAKING_THRESHOLD = 0.85
 STREAK_MIN = 3
 
-# Window sizes (in number of scans)
-WINDOW_SHORT = 6    # ~3 hours
-WINDOW_MEDIUM = 24  # ~12 hours
-WINDOW_LONG = 96    # ~48 hours
+# Time-based window definitions (hours)
+WINDOWS = [
+    ("short", 3),
+    ("medium", 12),
+    ("long", 48),
+    ("week", 168),
+]
+
+# Subsample target — windows with more points than this get downsampled
+SUBSAMPLE_TARGET = 24
+
+# Max data points to fetch from DB (covers a week+ at any reasonable interval)
+MAX_SERIES_FETCH = 2000
 
 # Anomaly thresholds
 ANOMALY_Z_SPIKE = 2.5    # z-score above this = notable spike
@@ -130,27 +141,58 @@ def _analyze_window(
     )
 
 
+def _subsample(data: list, target: int) -> list:
+    """Evenly subsample a list to ~target points, keeping first and last."""
+    if len(data) <= target:
+        return data
+    step = (len(data) - 1) / (target - 1)
+    indices = [round(i * step) for i in range(target)]
+    return [data[i] for i in indices]
+
+
+def _parse_timestamp(ts_str: str) -> datetime:
+    """Parse an ISO timestamp string to a timezone-aware datetime."""
+    dt = datetime.fromisoformat(ts_str)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 def compute_windows(
     show_id: int,
     current_buzz: float,
     current_rank: int,
     storage: Storage,
 ) -> list[TrendWindow]:
-    """Compute trend windows (short/medium/long) from score history."""
-    # Pull enough history for the longest window
-    series = storage.get_show_score_series(show_id, limit=WINDOW_LONG)
+    """Compute time-based trend windows from score history.
+
+    Windows are defined by actual elapsed time, not scan count.
+    Adapts automatically to any scan frequency.
+    """
+    series = storage.get_show_score_series(show_id, limit=MAX_SERIES_FETCH)
     if not series:
         return []
 
-    # series is (combined, rank, scored_at) — we only need (combined, rank)
-    score_pairs = [(s[0], s[1]) for s in series]
-
+    now = datetime.now(timezone.utc)
     windows = []
-    for name, size in [("short", WINDOW_SHORT), ("medium", WINDOW_MEDIUM), ("long", WINDOW_LONG)]:
-        window_data = score_pairs[:size]
-        if not window_data:
+
+    for name, hours in WINDOWS:
+        cutoff = now - timedelta(hours=hours)
+
+        # Filter to data points within this time window
+        window_series = [
+            (s[0], s[1]) for s in series
+            if _parse_timestamp(s[2]) >= cutoff
+        ]
+
+        if not window_series:
             continue
-        w = _analyze_window(window_data, current_buzz, current_rank)
+
+        # Subsample large windows to keep analysis fast
+        if len(window_series) > SUBSAMPLE_TARGET:
+            window_series = _subsample(window_series, SUBSAMPLE_TARGET)
+
+        w = _analyze_window(window_series, current_buzz, current_rank)
         if w:
             w.window = name
             windows.append(w)
@@ -170,7 +212,7 @@ def detect_anomaly(
     Compares the current buzz delta to the show's own historical deltas
     using z-scores. Also checks for personal best rank/buzz.
     """
-    series = storage.get_show_score_series(show_id, limit=WINDOW_LONG)
+    series = storage.get_show_score_series(show_id, limit=MAX_SERIES_FETCH)
     if len(series) < ANOMALY_MIN_HISTORY:
         return None
 
@@ -279,15 +321,19 @@ def _assign_label(
         if anomaly.anomaly_type == "RECORD HIGH":
             return "RECORD HIGH"
 
-    # Multi-window contradiction: rising short-term but falling long-term = VOLATILE
+    # Multi-window contradiction: compare shortest vs widest available window
     if len(windows) >= 2:
         short_w = next((w for w in windows if w.window == "short"), None)
-        long_w = next((w for w in windows if w.window == "long"), None)
-        if short_w and long_w:
+        # Use widest available: week > long > medium
+        wide_w = (
+            next((w for w in windows if w.window == "week"), None)
+            or next((w for w in windows if w.window == "long"), None)
+        )
+        if short_w and wide_w:
             rising_set = {TrendDirection.RISING, TrendDirection.PEAKING}
-            if short_w.direction in rising_set and long_w.direction == TrendDirection.FALLING:
+            if short_w.direction in rising_set and wide_w.direction == TrendDirection.FALLING:
                 return "RECOVERING"
-            if short_w.direction == TrendDirection.FALLING and long_w.direction in rising_set:
+            if short_w.direction == TrendDirection.FALLING and wide_w.direction in rising_set:
                 return "COOLING OFF"
 
     # HOT STREAK: rising/peaking for 3+ consecutive scans
