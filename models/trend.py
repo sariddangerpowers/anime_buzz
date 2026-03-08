@@ -16,7 +16,7 @@ class TrendDirection(str, Enum):
 
 
 class TrendInfo(BaseModel):
-    """Trend data computed by comparing consecutive scans."""
+    """Trend data computed from multi-scan history."""
 
     direction: TrendDirection
     buzz_delta: float = 0.0
@@ -25,6 +25,12 @@ class TrendInfo(BaseModel):
     discussion_delta: int = 0
     previous_rank: int | None = None
     rank_delta: int = 0  # positive = climbed, negative = dropped
+
+    # Multi-scan history fields
+    streak: int = 0  # consecutive scans in same direction (+ rising, - falling)
+    momentum: float = 0.0  # avg buzz delta over history window
+    peak_rank: int | None = None  # best rank achieved in history window
+    label: str | None = None  # narrative tag: HOT STREAK, BREAKOUT, FADING, etc.
 
 
 class BuzzScore(BaseModel):

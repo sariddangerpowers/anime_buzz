@@ -205,6 +205,17 @@ class Storage:
                 return ScanResult.model_validate_json(row[0])
             return None
 
+    def get_recent_scans(
+        self, scan_type: str = "trending", limit: int = 6
+    ) -> list[ScanResult]:
+        """Load the N most recent scans of a given type, newest first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT result FROM scans WHERE scan_type = ? ORDER BY scanned_at DESC LIMIT ?",
+                (scan_type, limit),
+            ).fetchall()
+            return [ScanResult.model_validate_json(row[0]) for row in rows]
+
     def get_show_history(
         self, anilist_id: int, limit: int = 10
     ) -> list[BuzzScore]:

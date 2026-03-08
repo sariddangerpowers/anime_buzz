@@ -12,6 +12,16 @@ _TREND_STYLES = {
     TrendDirection.NEW: ("+ NEW", "cyan"),
 }
 
+_LABEL_STYLES = {
+    "HOT STREAK": ("bold green"),
+    "DOMINANT": ("bold yellow"),
+    "BREAKOUT": ("bold cyan"),
+    "COMEBACK": ("bold magenta"),
+    "FADING": ("bold red"),
+    "FALLING OFF": ("red"),
+    "VOLATILE": ("bold yellow"),
+}
+
 
 def to_json(result: ScanResult) -> str:
     """Serialize a ScanResult to formatted JSON."""
@@ -41,13 +51,20 @@ def to_rich_table(
         title_str = s.show.title_english or s.show.title_romaji
         buzz_str = f"{s.buzz.combined:.2f}"
 
-        # Trend display
+        # Trend display — prefer narrative label over raw direction
         trend_str = ""
         if s.trend:
-            label, style = _TREND_STYLES.get(
-                s.trend.direction, ("?", "dim")
-            )
-            trend_str = f"[{style}]{label}[/{style}]"
+            if s.trend.label:
+                style = _LABEL_STYLES.get(s.trend.label, "dim")
+                trend_str = f"[{style}]{s.trend.label}[/{style}]"
+                if s.trend.streak and abs(s.trend.streak) >= 2:
+                    trend_str += f" [dim]x{abs(s.trend.streak)}[/dim]"
+            else:
+                label, style = _TREND_STYLES.get(
+                    s.trend.direction, ("?", "dim")
+                )
+                trend_str = f"[{style}]{label}[/{style}]"
+
             if s.trend.rank_delta and s.trend.direction != TrendDirection.NEW:
                 if s.trend.rank_delta > 0:
                     trend_str += f" [green]+{s.trend.rank_delta}[/green]"

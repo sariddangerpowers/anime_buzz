@@ -128,14 +128,23 @@ class Summarizer:
         # Trend info
         if t:
             trend_parts = [f"Trend: {t.direction.value}"]
+            if t.label:
+                trend_parts[0] = f"Trend: {t.label}"
+            if t.streak and abs(t.streak) >= 2:
+                trend_parts.append(f"Streak: {abs(t.streak)} consecutive scans")
+            if t.momentum:
+                direction = "+" if t.momentum > 0 else ""
+                trend_parts.append(f"Momentum: {direction}{t.momentum:.3f}/scan")
             if t.buzz_delta:
                 direction = "+" if t.buzz_delta > 0 else ""
-                trend_parts.append(f"Buzz change: {direction}{t.buzz_delta:.3f}")
+                trend_parts.append(f"Last change: {direction}{t.buzz_delta:.3f}")
             if t.rank_delta:
                 if t.rank_delta > 0:
                     trend_parts.append(f"Climbed {t.rank_delta} rank(s)")
                 elif t.rank_delta < 0:
                     trend_parts.append(f"Dropped {abs(t.rank_delta)} rank(s)")
+            if t.peak_rank is not None:
+                trend_parts.append(f"Peak rank: #{t.peak_rank}")
             if t.popularity_delta:
                 direction = "+" if t.popularity_delta > 0 else ""
                 trend_parts.append(f"Popularity: {direction}{t.popularity_delta:,}")
