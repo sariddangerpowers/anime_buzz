@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Virtual environment
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Config with secrets
+config/config.yaml
+
+# Data (SQLite db, test outputs)
+data/*.db
+*.json
+!config/config.example.yaml
+
+# OS
+.DS_Store
+Thumbs.db
